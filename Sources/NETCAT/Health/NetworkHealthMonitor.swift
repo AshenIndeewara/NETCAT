@@ -52,6 +52,7 @@ final class NetworkHealthMonitor: ObservableObject {
     private var lastPathSignature = ""
     private var lastIPFetchDate: Date?
     private var alertTracker = PingAlertTracker()
+    private let internetProbe = InternetLatencyProbe()
 
     private var locationManager: CLLocationManager?
     private var locationDelegate: LocationAuthDelegate?
@@ -203,7 +204,11 @@ final class NetworkHealthMonitor: ObservableObject {
         let (newWiFi, routeText) = await (wifiSnap, routeOutput)
         wifi = newWiFi
 
-        let newRoute = HealthLogic.parseRoute(routeText)
+        var newRoute = HealthLogic.parseRoute(routeText)
+        // A VPN tunnel owns the default route with no IP gateway; the Wi-Fi router is still on the scoped route.
+        if newRoute.gateway == nil, newRoute.isVPN, let lan = NetworkInfo.physicalIPv4Interface() {
+            newRoute.gateway = HealthLogic.parseRoute(await Shell.run("/sbin/route", ["-n", "get", "-ifscope", lan, "default"], timeout: 4)).gateway
+        }
         let routeChanged = newRoute != route
         route = newRoute
         if newRoute.gateway == nil {
@@ -221,7 +226,7 @@ final class NetworkHealthMonitor: ObservableObject {
         if isOnline {
             let gatewayIP = newRoute.gateway
             async let gwPing: Double? = gatewayIP != nil ? Self.ping(host: gatewayIP!) : nil
-            async let inetPing: Double? = Self.ping(host: "1.1.1.1")
+            async let inetPing: Double? = internetProbe.measure()
             let (gwMs, inetMs) = await (gwPing, inetPing)
 
             if gatewayIP != nil {
@@ -289,21 +294,26 @@ final class NetworkHealthMonitor: ObservableObject {
             self.isFetchingPublicIP = true
             defer { self.isFetchingPublicIP = false }
 
-            var req = URLRequest(url: URL(string: "https://ipinfo.io/json")!)
-            req.timeoutInterval = 10
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            do {
-                let (data, response) = try await URLSession.shared.data(for: req)
-                guard !Task.isCancelled else { return }
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    return
-                }
-                let info = try JSONDecoder().decode(PublicIPInfo.self, from: data)
-                self.publicIP = info
-                self.lastIPFetchDate = Date()
-            } catch {
-                // Keep any previously known IP on transient errors.
+            // Cloudflare first; ipinfo.io as a fallback. On failure keep any previously known IP.
+            var cf = URLRequest(url: URL(string: "https://speed.cloudflare.com/meta")!)
+            cf.timeoutInterval = 10
+            // The endpoint returns {} without a browser-like referer.
+            cf.setValue("https://speed.cloudflare.com/", forHTTPHeaderField: "Referer")
+            var ipinfo = URLRequest(url: URL(string: "https://ipinfo.io/json")!)
+            ipinfo.timeoutInterval = 10
+            ipinfo.setValue("application/json", forHTTPHeaderField: "Accept")
+
+            var info: PublicIPInfo?
+            if let (data, response) = try? await URLSession.shared.data(for: cf), (response as? HTTPURLResponse)?.statusCode == 200 {
+                info = PublicIPInfo.fromCloudflareMeta(data)
             }
+            if info == nil, let (data, response) = try? await URLSession.shared.data(for: ipinfo), (response as? HTTPURLResponse)?.statusCode == 200 {
+                info = try? JSONDecoder().decode(PublicIPInfo.self, from: data)
+            }
+            guard !Task.isCancelled else { return }
+            // Refresh is due 600s after this date: success waits 10 min, failure retries in 1 min.
+            self.lastIPFetchDate = info == nil ? Date().addingTimeInterval(-540) : Date()
+            if let info { self.publicIP = info }
         }
     }
 

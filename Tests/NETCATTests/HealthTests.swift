@@ -208,4 +208,13 @@ final class HealthTests: XCTestCase {
         let loaded = SpeedTestResult.load(from: suite)
         XCTAssertEqual(loaded, sample)
     }
+
+    func testCloudflareMetaDecoding() {
+        let json = #"{"clientIp":"104.28.254.46","asOrganization":"Cloudflare London, LLC","country":"SG","city":"Singapore"}"#
+        let info = PublicIPInfo.fromCloudflareMeta(Data(json.utf8))
+        XCTAssertEqual(info?.ip, "104.28.254.46")
+        XCTAssertEqual(info?.isp, "Cloudflare London, LLC")
+        XCTAssertEqual(info?.location, "Singapore, SG")
+        XCTAssertNil(PublicIPInfo.fromCloudflareMeta(Data("{}".utf8)))
+    }
 }

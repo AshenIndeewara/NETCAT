@@ -68,6 +68,13 @@ struct PublicIPInfo: Decodable, Sendable, Equatable {
 
     var isp: String? { HealthLogic.cleanISP(org) }
 
+    /// Decodes `https://speed.cloudflare.com/meta` (no key, no rate limit, unlike ipinfo.io behind shared VPN exits).
+    static func fromCloudflareMeta(_ data: Data) -> PublicIPInfo? {
+        struct Meta: Decodable { var clientIp: String?; var asOrganization: String?; var city: String?; var country: String? }
+        guard let m = try? JSONDecoder().decode(Meta.self, from: data), let ip = m.clientIp, !ip.isEmpty else { return nil }
+        return PublicIPInfo(ip: ip, org: m.asOrganization, city: m.city, country: m.country)
+    }
+
     var location: String? {
         let parts = [city, country].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
