@@ -142,7 +142,7 @@ private struct NetworkSettings: View {
                     .confirmationDialog("Reset all device names?", isPresented: $confirmReset) {
                         Button("Reset", role: .destructive) { devices.resetLabels() }
                     } message: {
-                        Text("Custom names and trusted marks will be removed. Every device will count as new again.")
+                        Text("Custom names, trusted marks and the known-device list will be cleared. Devices online right now are re-learned without alerts.")
                     }
             }
         }
