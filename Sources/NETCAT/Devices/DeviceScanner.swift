@@ -84,10 +84,13 @@ final class DeviceScanner: ObservableObject {
             .filter { $0.interface == net.interface && net.contains($0.ip) && $0.ip != net.ip && !MAC.isMasked($0.mac) }
         let names = await bonjour
         let router = await routerNames
-        let pinged = await pingers
+        var pinged = await pingers
+        // Router names outlive the device (DHCP lease), so they only label devices; a named host that
+        // didn't answer gets a slower second chance because sleeping phones can take ~2s to reply.
+        pinged.formUnion(await PingSweep.responders(Array(Set(router.keys).subtracting(pinged)), count: 3, timeout: 4))
 
         let arpMAC = Dictionary(entries.map { ($0.ip, $0.mac) }) { a, _ in a }
-        var ips = Set(arpMAC.keys).union(router.keys).union(pinged).union(names.services.keys.filter(net.contains))
+        var ips = Set(arpMAC.keys).union(pinged).union(names.services.keys.filter(net.contains))
         if let gw = net.gateway { ips.insert(gw) }
         ips.remove(net.ip)
 

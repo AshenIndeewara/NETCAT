@@ -251,13 +251,16 @@ enum RouterDNS {
 
 enum PingSweep {
     /// IPs that answer one ICMP echo. Many phones sleep and ignore pings, so this only adds to other sources.
-    static func responders(_ ips: [String], concurrency: Int = 32) async -> Set<String> {
+    static func responders(_ ips: [String], count: Int = 1, timeout: Int = 2, concurrency: Int = 48) async -> Set<String> {
         await withTaskGroup(of: String?.self) { group in
             var found = Set<String>()
             var pending = ips[...]
             func next() {
                 guard let ip = pending.popFirst() else { return }
-                group.addTask { await Shell.run("/sbin/ping", ["-c", "1", "-t", "1", "-q", ip], timeout: 3).contains(" 1 packets received") ? ip : nil }
+                group.addTask {
+                    let out = await Shell.run("/sbin/ping", ["-c", "\(count)", "-i", "0.5", "-t", "\(timeout)", "-q", ip], timeout: Double(timeout + 2))
+                    return out.contains(" 0 packets received") || !out.contains("packets received") ? nil : ip
+                }
             }
             for _ in 0..<concurrency { next() }
             for await ip in group {
