@@ -29,7 +29,8 @@ final class TrafficMonitor: ObservableObject {
     private var domains: [String: String] = [:]
     private var icons: [String: NSImage] = [:]
     private var sniffer: SNISniffer?
-    private var samplesSinceSniffCheck = Int.max
+    private var samplesSinceSniffCheck = sniffCheckEvery
+    private static let sniffCheckEvery = 5
 
     private static let dnsQueue: OperationQueue = {
         let q = OperationQueue()
@@ -63,14 +64,16 @@ final class TrafficMonitor: ObservableObject {
 
     /// Re-checks the "website names" setting immediately (Settings calls this after a toggle or helper install).
     func refreshSniffer() {
-        samplesSinceSniffCheck = Int.max
+        samplesSinceSniffCheck = Self.sniffCheckEvery
         Task { await syncSniffer() }
     }
 
     /// Keeps the SNI reader on the interface that carries traffic (the VPN tunnel when one is up). Checked every few samples.
     private func syncSniffer() async {
-        samplesSinceSniffCheck += 1
-        guard samplesSinceSniffCheck >= 5 else { return }
+        guard samplesSinceSniffCheck >= Self.sniffCheckEvery else {
+            samplesSinceSniffCheck += 1
+            return
+        }
         samplesSinceSniffCheck = 0
         guard UserDefaults.standard.bool(forKey: Pref.sniffDomains) else {
             sniffer?.stop()
