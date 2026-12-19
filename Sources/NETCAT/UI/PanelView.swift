@@ -17,6 +17,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
 struct PanelView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openSettings) private var openSettings
     @State private var tab: PanelTab = .overview
     @State private var showingSpeedTest = false
     @Namespace private var tabNS
@@ -101,10 +102,10 @@ struct PanelView: View {
                 Label("Speed Test", systemImage: "speedometer")
             }
             Spacer()
-            SettingsLink { Image(systemName: "gearshape") }
+            Button { SettingsWindow.show(openSettings) } label: { Image(systemName: "gearshape") }
                 .keyboardShortcut(",", modifiers: .command)
                 .help("Settings (⌘,)")
-                .simultaneousGesture(TapGesture().onEnded { NSApp.activate(ignoringOtherApps: true) })
+                .accessibilityLabel("Settings")
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .keyboardShortcut("q", modifiers: .command)
                 .help("Quit NETCAT (⌘Q)")
