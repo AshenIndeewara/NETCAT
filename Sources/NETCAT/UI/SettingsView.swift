@@ -158,6 +158,7 @@ private struct DomainNameSettings: View {
     @State private var helperInstalled = BPFHelper.isInstalled
     @State private var helperError: String?
     @State private var working = false
+    @State private var confirmRemove = false
 
     var body: some View {
         Section {
@@ -170,12 +171,21 @@ private struct DomainNameSettings: View {
                 Text("Reads the site name each HTTPS connection announces (e.g. www.youtube.com). Page contents are never read and nothing leaves your Mac.")
             }
             .onChange(of: sniffDomains) { traffic.refreshSniffer() }
-            if sniffDomains { helperRow }
+            // Stays visible while installed so the helper can always be removed, even with the feature off.
+            if sniffDomains || helperInstalled { helperRow }
             Picker("Group domains", selection: $grouping) {
                 ForEach(TrafficGrouping.allCases) { Text($0.label).tag($0.rawValue) }
             }
         } header: {
             Text("Domain names")
+        }
+        .onAppear { helperInstalled = BPFHelper.isInstalled }
+        .confirmationDialog("Remove the network helper?", isPresented: $confirmRemove) {
+            Button("Remove Helper", role: .destructive) {
+                run(BPFHelper.uninstall) { sniffDomains = false }
+            }
+        } message: {
+            Text("NETCAT will stop showing website names and packet access goes back to macOS defaults. Company names keep working. You'll be asked for your password.")
         }
     }
 
@@ -184,7 +194,7 @@ private struct DomainNameSettings: View {
             if working {
                 ProgressView().controlSize(.small)
             } else if helperInstalled {
-                Button("Remove Helper…", role: .destructive) { run(BPFHelper.uninstall) }
+                Button("Remove Helper…", role: .destructive) { confirmRemove = true }
             } else {
                 Button("Install Helper…") { run(BPFHelper.install) }
             }
@@ -204,7 +214,7 @@ private struct DomainNameSettings: View {
         case .running(let iface): "Active on \(iface)"
         case .needsHelper: helperInstalled ? "Starting…" : "Helper not installed"
         case .failed(let reason): "Couldn't start: \(reason)"
-        case .off: "Off"
+        case .off: helperInstalled ? "Helper installed, not in use" : "Off"
         }
     }
 
@@ -225,15 +235,17 @@ private struct DomainNameSettings: View {
     }
 
     /// NSAppleScript is main-thread only; the next runloop pass lets the spinner draw before the password prompt.
-    private func run(_ action: @escaping () throws -> Void) {
+    private func run(_ action: @escaping () throws -> Void, onSuccess: @escaping () -> Void = {}) {
         working = true
         helperError = nil
         DispatchQueue.main.async {
             let result = Result { try action() }
             working = false
             helperInstalled = BPFHelper.isInstalled
-            if case .failure(let error) = result, (error as NSError).code != -128 { // -128: user cancelled
-                helperError = error.localizedDescription
+            switch result {
+            case .success: onSuccess()
+            case .failure(let error) where (error as NSError).code != -128: helperError = error.localizedDescription // -128: user cancelled
+            case .failure: break
             }
             traffic.refreshSniffer()
         }
