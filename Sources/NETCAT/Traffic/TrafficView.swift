@@ -31,14 +31,43 @@ struct TrafficItem: Identifiable, Equatable {
     var rateOut: Double
     var lastSeen: Date
     var bundlePath: String?
+    /// Host IPs when this row is a company/site group.
+    var members: [String] = []
 
     var total: UInt64 { bytesIn + bytesOut }
     var isLive: Bool { rateIn + rateOut > 0 }
 
     init(_ h: HostStat) {
         let apps = h.processes.sorted().joined(separator: ", ")
-        self.init(id: h.ip, isApp: false, title: h.name ?? h.ip, subtitle: apps, searchText: [h.ip, h.name ?? "", apps].joined(separator: " "),
+        let subtitle = [h.owner, apps.isEmpty ? nil : apps].compactMap { $0 }.joined(separator: " · ")
+        self.init(id: h.ip, isApp: false, title: h.displayName, subtitle: subtitle,
+                  searchText: [h.ip, h.name ?? "", h.domain ?? "", h.owner ?? "", apps].joined(separator: " "),
                   bytesIn: h.bytesIn, bytesOut: h.bytesOut, rateIn: h.rateIn, rateOut: h.rateOut, lastSeen: h.lastSeen)
+    }
+
+    /// One row per company or site, summing its hosts. Hosts without a company stay as their own rows.
+    static func grouped(_ hosts: [HostStat], by grouping: TrafficGrouping) -> [TrafficItem] {
+        guard grouping != .none else { return hosts.map(TrafficItem.init) }
+        var groups: [String: [HostStat]] = [:]
+        var loose: [TrafficItem] = []
+        for h in hosts {
+            let key: String? = switch grouping {
+            case .company: h.owner
+            case .site: (h.domain ?? h.name).map(HistoryText.domain(of:))
+            case .none: nil
+            }
+            if let key { groups[key, default: []].append(h) } else { loose.append(TrafficItem(h)) }
+        }
+        return loose + groups.map { key, members in
+            let owners = Set(members.compactMap(\.owner)).sorted()
+            let subtitle = (members.count == 1 ? "1 host" : "\(members.count) hosts")
+                + (grouping == .site && !owners.isEmpty ? " · " + owners.joined(separator: ", ") : "")
+            return TrafficItem(id: "group:" + key, isApp: false, title: key, subtitle: subtitle,
+                               searchText: ([key] + members.flatMap { [$0.ip, $0.displayName, $0.owner ?? ""] }).joined(separator: " "),
+                               bytesIn: members.reduce(0) { $0 + $1.bytesIn }, bytesOut: members.reduce(0) { $0 + $1.bytesOut },
+                               rateIn: members.reduce(0) { $0 + $1.rateIn }, rateOut: members.reduce(0) { $0 + $1.rateOut },
+                               lastSeen: members.map(\.lastSeen).max() ?? .distantPast, members: members.map(\.ip))
+        }
     }
 
     init(_ a: AppStat) {
@@ -47,9 +76,10 @@ struct TrafficItem: Identifiable, Equatable {
     }
 
     init(id: String, isApp: Bool, title: String, subtitle: String, searchText: String, bytesIn: UInt64, bytesOut: UInt64,
-         rateIn: Double, rateOut: Double, lastSeen: Date, bundlePath: String? = nil) {
+         rateIn: Double, rateOut: Double, lastSeen: Date, bundlePath: String? = nil, members: [String] = []) {
         (self.id, self.isApp, self.title, self.subtitle, self.searchText) = (id, isApp, title, subtitle, searchText)
         (self.bytesIn, self.bytesOut, self.rateIn, self.rateOut, self.lastSeen, self.bundlePath) = (bytesIn, bytesOut, rateIn, rateOut, lastSeen, bundlePath)
+        self.members = members
     }
 
     static func visible(_ items: [TrafficItem], query: String, sort: TrafficSort) -> [TrafficItem] {
@@ -73,6 +103,7 @@ struct TrafficView: View {
     @State private var query = ""
     @State private var sort = TrafficSort.total
     @State private var expanded: String?
+    @AppStorage(Pref.trafficGrouping) private var grouping = TrafficGrouping.none.rawValue
 
     var body: some View {
         VStack(spacing: 10) {
@@ -179,6 +210,23 @@ struct TrafficView: View {
                 .fixedSize()
                 .help("Sort by")
                 .accessibilityLabel("Sort by \(sort.rawValue)")
+
+                if mode == .domains {
+                    Menu {
+                        Picker("Group", selection: $grouping) {
+                            Label("No grouping", systemImage: "list.bullet").tag(TrafficGrouping.none.rawValue)
+                            Label("By company", systemImage: "building.2").tag(TrafficGrouping.company.rawValue)
+                            Label("By site", systemImage: "globe").tag(TrafficGrouping.site.rawValue)
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Image(systemName: grouping == TrafficGrouping.none.rawValue ? "square.stack.3d.up" : "square.stack.3d.up.fill")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Group domains")
+                    .accessibilityLabel("Group domains, \(TrafficGrouping(rawValue: grouping)?.label ?? "")")
+                }
             }
         }
     }
@@ -186,7 +234,9 @@ struct TrafficView: View {
     // MARK: List
 
     @ViewBuilder private var list: some View {
-        let all = mode == .domains ? traffic.session.hosts.values.map(TrafficItem.init) : traffic.session.apps.values.map(TrafficItem.init)
+        let all = mode == .domains
+            ? TrafficItem.grouped(Array(traffic.session.hosts.values), by: TrafficGrouping(rawValue: grouping) ?? .none)
+            : traffic.session.apps.values.map(TrafficItem.init)
         let rows = TrafficItem.visible(all, query: query, sort: sort)
         if rows.isEmpty {
             if query.isEmpty {
@@ -217,7 +267,8 @@ struct TrafficView: View {
             Image(nsImage: traffic.icon(forBundle: path)).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
         } else {
             let tint = item.isApp ? Color.secondary : Color.accentColor
-            Image(systemName: item.isApp ? "terminal" : "globe")
+            let isCompany = !item.members.isEmpty && grouping == TrafficGrouping.company.rawValue
+            Image(systemName: item.isApp ? "terminal" : isCompany ? "building.2" : "globe")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: 26, height: 26)
@@ -228,6 +279,8 @@ struct TrafficView: View {
     @ViewBuilder private func details(for item: TrafficItem) -> some View {
         if item.isApp, let app = traffic.session.apps[item.id] {
             AppDetails(app: app, hosts: traffic.session.hosts)
+        } else if !item.members.isEmpty {
+            HostList(title: "Hosts", hosts: item.members.compactMap { traffic.session.hosts[$0] })
         } else if let host = traffic.session.hosts[item.id] {
             HostDetails(host: host, apps: traffic.session.apps, icon: { traffic.icon(forBundle: $0) })
         }
@@ -355,6 +408,8 @@ private struct HostDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
+            if let domain = host.domain { DetailRow(label: "Website", value: domain) }
+            DetailRow(label: "Company", value: host.owner ?? "Unknown", dimmed: host.owner == nil)
             DetailRow(label: "IP address", value: host.ip)
             DetailRow(label: "Hostname", value: host.name ?? "Not resolved", dimmed: host.name == nil)
             VStack(alignment: .leading, spacing: 4) {
@@ -374,27 +429,28 @@ private struct HostDetails: View {
             SeenRows(first: host.firstSeen, last: host.lastSeen)
             HStack {
                 CopyButton(title: "Copy IP", value: host.ip)
-                if let name = host.name { CopyButton(title: "Copy Hostname", value: name) }
+                if let name = host.domain ?? host.name { CopyButton(title: "Copy Name", value: name) }
             }
             .padding(.top, 2)
         }
     }
 }
 
-private struct AppDetails: View {
-    var app: AppStat
-    var hosts: [String: HostStat]
+/// Hosts sorted by total traffic, top few shown.
+private struct HostList: View {
+    var title: String
+    var hosts: [HostStat]
     private let limit = 6
 
     var body: some View {
-        let top = app.hosts.compactMap { hosts[$0] }.sorted { $0.bytesIn + $0.bytesOut > $1.bytesIn + $1.bytesOut }
+        let top = hosts.sorted { $0.bytesIn + $0.bytesOut > $1.bytesIn + $1.bytesOut }
         VStack(alignment: .leading, spacing: 6) {
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Top hosts").font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.caption).foregroundStyle(.secondary)
                 ForEach(top.prefix(limit)) { h in
                     HStack {
-                        Text(h.name ?? h.ip).lineLimit(1).truncationMode(.middle)
+                        Text(h.displayName).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
                         Text(Fmt.bytes(h.bytesIn + h.bytesOut)).monospacedDigit().foregroundStyle(.secondary)
                     }
@@ -405,6 +461,17 @@ private struct AppDetails: View {
                     Text("and \(top.count - limit) more").font(.caption2).foregroundStyle(.tertiary)
                 }
             }
+        }
+    }
+}
+
+private struct AppDetails: View {
+    var app: AppStat
+    var hosts: [String: HostStat]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HostList(title: "Top hosts", hosts: app.hosts.compactMap { hosts[$0] })
             SeenRows(first: app.firstSeen, last: app.lastSeen)
             if let path = app.bundlePath {
                 Button {

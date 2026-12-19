@@ -3,7 +3,14 @@ import Foundation
 struct HostStat: Identifiable, Equatable {
     var id: String { ip }
     let ip: String
+    /// Reverse-DNS name.
     var name: String?
+    /// Company owning the IP's network ("Google"), from the ASN lookup.
+    var owner: String?
+    /// Website name seen in the TLS handshake ("www.youtube.com").
+    var domain: String?
+
+    var displayName: String { domain ?? name ?? ip }
     var bytesIn: UInt64 = 0
     var bytesOut: UInt64 = 0
     var processes: Set<String> = []

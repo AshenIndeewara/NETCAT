@@ -10,6 +10,11 @@ final class TrafficMonitor: ObservableObject {
     @Published private(set) var session = TrafficSession()
     @Published private(set) var hasBaseline = false
     @Published private(set) var lastSample: Date?
+    @Published private(set) var sniffStatus = SniffStatus.off
+
+    enum SniffStatus: Equatable {
+        case off, needsHelper, running(String), failed(String)
+    }
 
     /// Hosts that moved data within this many seconds count as active.
     static let activeWindow: TimeInterval = 30
@@ -19,7 +24,12 @@ final class TrafficMonitor: ObservableObject {
     private var identities: [String: AppIdentity] = [:]
     private var names: [String: String] = [:]
     private var lookedUp: Set<String> = []
+    private var owners: [String: String] = [:]
+    private var ownerLookedUp: Set<String> = []
+    private var domains: [String: String] = [:]
     private var icons: [String: NSImage] = [:]
+    private var sniffer: SNISniffer?
+    private var samplesSinceSniffCheck = Int.max
 
     private static let dnsQueue: OperationQueue = {
         let q = OperationQueue()
@@ -34,6 +44,7 @@ final class TrafficMonitor: ObservableObject {
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
+                await self?.syncSniffer()
                 let text = await Shell.run(NettopParser.path, NettopParser.arguments, timeout: 15)
                 // An empty or failed run would look like every connection closed, then reopened at full size.
                 if text.hasPrefix(",bytes_in") {
@@ -48,6 +59,51 @@ final class TrafficMonitor: ObservableObject {
 
     func reset() {
         session = TrafficSession()
+    }
+
+    /// Re-checks the "website names" setting immediately (Settings calls this after a toggle or helper install).
+    func refreshSniffer() {
+        samplesSinceSniffCheck = Int.max
+        Task { await syncSniffer() }
+    }
+
+    /// Keeps the SNI reader on the interface that carries traffic (the VPN tunnel when one is up). Checked every few samples.
+    private func syncSniffer() async {
+        samplesSinceSniffCheck += 1
+        guard samplesSinceSniffCheck >= 5 else { return }
+        samplesSinceSniffCheck = 0
+        guard UserDefaults.standard.bool(forKey: Pref.sniffDomains) else {
+            sniffer?.stop()
+            sniffStatus = .off
+            return
+        }
+        guard BPFHelper.hasAccess else {
+            sniffer?.stop()
+            sniffStatus = .needsHelper
+            return
+        }
+        let route = await Shell.run("/sbin/route", ["-n", "get", "default"], timeout: 4)
+        guard let iface = route.split(separator: "\n").first(where: { $0.contains("interface:") })?
+            .split(separator: ":").last?.trimmingCharacters(in: .whitespaces) else { return }
+        if sniffer?.isRunning == true, sniffer?.interface == iface { return }
+        let s = sniffer ?? SNISniffer { [weak self] ip, domain in
+            Task { @MainActor in self?.learn(domain: domain, for: ip) }
+        }
+        sniffer = s
+        do {
+            try s.start(interface: iface)
+            sniffStatus = .running(iface)
+        } catch SNISniffer.StartError.noPermission {
+            sniffStatus = .needsHelper
+        } catch {
+            sniffStatus = .failed("\(error)")
+        }
+    }
+
+    private func learn(domain: String, for ip: String) {
+        guard domains[ip] != domain else { return }
+        domains[ip] = domain
+        session.hosts[ip]?.domain = domain
     }
 
     var activeHostCount: Int {
@@ -76,15 +132,33 @@ final class TrafficMonitor: ObservableObject {
             let app = identity(for: c)
             if let path = app.bundlePath { bundlePaths[app.name] = path }
             resolveName(c.remoteHost)
+            resolveOwner(c.remoteHost)
             let key = c.remoteHost + "|" + app.name
-            var d = merged[key] ?? TrafficDelta(host: c.remoteHost, hostName: names[c.remoteHost], process: app.name, bytesIn: 0, bytesOut: 0)
+            var d = merged[key] ?? TrafficDelta(host: c.remoteHost, hostName: domains[c.remoteHost] ?? names[c.remoteHost],
+                                                process: app.name, bytesIn: 0, bytesOut: 0)
             d.bytesIn += c.bytesIn
             d.bytesOut += c.bytesOut
             merged[key] = d
         }
         let deltas = Array(merged.values)
         session.add(deltas, bundlePaths: bundlePaths, at: now, elapsed: elapsed)
+        for d in deltas where session.hosts[d.host]?.owner == nil || session.hosts[d.host]?.domain == nil {
+            session.hosts[d.host]?.owner = owners[d.host]
+            session.hosts[d.host]?.domain = domains[d.host]
+        }
         onDeltas?(deltas)
+    }
+
+    private func resolveOwner(_ ip: String) {
+        guard UserDefaults.standard.bool(forKey: Pref.lookupOwners), !NettopParser.isLocal(ip),
+              ownerLookedUp.insert(ip).inserted else { return }
+        Self.dnsQueue.addOperation { [weak self] in
+            guard let owner = OwnerLookup.owner(of: ip) else { return }
+            Task { @MainActor in
+                self?.owners[ip] = owner
+                self?.session.hosts[ip]?.owner = owner
+            }
+        }
     }
 
     private func identity(for c: NettopConnection) -> AppIdentity {

@@ -23,6 +23,9 @@ enum Pref {
     static let pingAlertEnabled = "pingAlertEnabled"        // Bool, false
     static let pingAlertMs = "pingAlertMs"                  // Double, 150
     static let retentionDays = "retentionDays"              // Int, 30 (0 = forever)
+    static let lookupOwners = "lookupOwners"                // Bool, true (company names via ASN DNS)
+    static let sniffDomains = "sniffDomains"                // Bool, false (website names from TLS SNI, needs helper)
+    static let trafficGrouping = "trafficGrouping"          // String TrafficGrouping, "none"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -32,7 +35,7 @@ enum Pref {
             hideLocalTraffic: true, autoScanDevices: true, deviceScanMinutes: 10, newDeviceAlerts: true,
             dataCapEnabled: false, dataCapGB: 100.0, dataCapResetDay: 1, dataCapWarnPercent: 80.0,
             uploadAlertEnabled: true, uploadAlertMBPerHour: 500.0, pingAlertEnabled: false, pingAlertMs: 150.0,
-            retentionDays: 30,
+            retentionDays: 30, lookupOwners: true, sniffDomains: false, trafficGrouping: TrafficGrouping.none.rawValue,
         ])
     }
 }
@@ -46,6 +49,11 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
 enum Theme: String, CaseIterable, Identifiable { case system, light, dark; var id: String { rawValue } }
 enum GraphStyle: String, CaseIterable, Identifiable { case line, bars; var id: String { rawValue } }
 enum Density: String, CaseIterable, Identifiable { case comfortable, compact; var id: String { rawValue } }
+enum TrafficGrouping: String, CaseIterable, Identifiable {
+    case none, company, site
+    var id: String { rawValue }
+    var label: String { ["none": "No grouping", "company": "By company", "site": "By site"][rawValue]! }
+}
 
 enum AccentPreset: String, CaseIterable, Identifiable {
     case blue, green, purple, orange, pink, custom

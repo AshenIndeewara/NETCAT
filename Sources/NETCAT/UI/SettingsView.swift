@@ -133,6 +133,7 @@ private struct NetworkSettings: View {
             Section("Traffic") {
                 Toggle("Hide local and loopback traffic", isOn: $hideLocal)
             }
+            DomainNameSettings()
             Section("Wi-Fi devices") {
                 Toggle("Scan automatically", isOn: $autoScan)
                 Stepper("Every \(scanMinutes) minutes", value: $scanMinutes, in: 1...120)
@@ -145,6 +146,96 @@ private struct NetworkSettings: View {
                         Text("Custom names, trusted marks and the known-device list will be cleared. Devices online right now are re-learned without alerts.")
                     }
             }
+        }
+    }
+}
+
+private struct DomainNameSettings: View {
+    @EnvironmentObject private var traffic: TrafficMonitor
+    @AppStorage(Pref.lookupOwners) private var lookupOwners = true
+    @AppStorage(Pref.sniffDomains) private var sniffDomains = false
+    @AppStorage(Pref.trafficGrouping) private var grouping = TrafficGrouping.none.rawValue
+    @State private var helperInstalled = BPFHelper.isInstalled
+    @State private var helperError: String?
+    @State private var working = false
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $lookupOwners) {
+                Text("Show company names")
+                Text("Looks up who owns each IP (Google, Amazon AWS…) over DNS, through your VPN when it's on.")
+            }
+            Toggle(isOn: $sniffDomains) {
+                Text("Show real website names")
+                Text("Reads the site name each HTTPS connection announces (e.g. www.youtube.com). Page contents are never read and nothing leaves your Mac.")
+            }
+            .onChange(of: sniffDomains) { traffic.refreshSniffer() }
+            if sniffDomains { helperRow }
+            Picker("Group domains", selection: $grouping) {
+                ForEach(TrafficGrouping.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+        } header: {
+            Text("Domain names")
+        }
+    }
+
+    @ViewBuilder private var helperRow: some View {
+        LabeledContent {
+            if working {
+                ProgressView().controlSize(.small)
+            } else if helperInstalled {
+                Button("Remove Helper…", role: .destructive) { run(BPFHelper.uninstall) }
+            } else {
+                Button("Install Helper…") { run(BPFHelper.install) }
+            }
+        } label: {
+            Label(statusText, systemImage: statusIcon)
+                .foregroundStyle(statusColor)
+        }
+        if let helperError { Text(helperError).font(.caption).foregroundStyle(.red) }
+        if !helperInstalled {
+            Text("Needs your admin password once to install a small helper that lets NETCAT read network packets (read-only). You can remove it here anytime.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var statusText: String {
+        switch traffic.sniffStatus {
+        case .running(let iface): "Active on \(iface)"
+        case .needsHelper: helperInstalled ? "Starting…" : "Helper not installed"
+        case .failed(let reason): "Couldn't start: \(reason)"
+        case .off: "Off"
+        }
+    }
+
+    private var statusIcon: String {
+        switch traffic.sniffStatus {
+        case .running: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        default: "circle.dashed"
+        }
+    }
+
+    private var statusColor: Color {
+        switch traffic.sniffStatus {
+        case .running: .green
+        case .failed: .orange
+        default: .secondary
+        }
+    }
+
+    /// NSAppleScript is main-thread only; the next runloop pass lets the spinner draw before the password prompt.
+    private func run(_ action: @escaping () throws -> Void) {
+        working = true
+        helperError = nil
+        DispatchQueue.main.async {
+            let result = Result { try action() }
+            working = false
+            helperInstalled = BPFHelper.isInstalled
+            if case .failure(let error) = result, (error as NSError).code != -128 { // -128: user cancelled
+                helperError = error.localizedDescription
+            }
+            traffic.refreshSniffer()
         }
     }
 }

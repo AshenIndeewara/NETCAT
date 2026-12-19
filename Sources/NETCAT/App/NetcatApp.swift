@@ -26,6 +26,7 @@ struct NetcatApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model.devices)
+                .environmentObject(model.traffic)
                 .environmentObject(model.history)
                 .netcatTheme()
         }
