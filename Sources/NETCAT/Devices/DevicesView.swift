@@ -199,12 +199,12 @@ private struct DeviceRow: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
-            StatRow(label: "MAC", value: device.mac)
+            StatRow(label: "MAC", value: device.hasMAC ? device.mac : "Hidden by macOS")
             StatRow(label: "First seen", value: device.firstSeen.formatted(date: .abbreviated, time: .shortened))
             StatRow(label: "Last seen", value: device.isOnline ? "Now" : device.lastSeen.formatted(date: .abbreviated, time: .shortened))
             HStack(spacing: 8) {
                 copyButton("Copy IP", value: device.ip, enabled: device.ip != "—")
-                copyButton("Copy MAC", value: device.mac, enabled: true)
+                copyButton("Copy MAC", value: device.mac, enabled: device.hasMAC)
             }
         }
         .padding(.leading, 44)

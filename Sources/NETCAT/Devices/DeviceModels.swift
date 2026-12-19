@@ -44,8 +44,10 @@ struct LANDevice: Identifiable, Equatable {
     var firstSeen: Date
     var lastSeen: Date
 
-    var isPrivateMAC: Bool { OUI.isPrivate(mac) }
-    var vendorLabel: String { isPrivateMAC ? "Private address" : (vendor ?? "Unknown vendor") }
+    /// False when `mac` is a fallback key ("name:…", "ip:…", "self") because macOS hid the address.
+    var hasMAC: Bool { MAC.normalize(mac) != nil }
+    var isPrivateMAC: Bool { hasMAC && OUI.isPrivate(mac) }
+    var vendorLabel: String { isPrivateMAC ? "Private address" : (vendor ?? (hasMAC ? "Unknown vendor" : "Vendor unknown")) }
     var displayName: String { DeviceNaming.displayName(custom: customName, name: name, vendor: vendor, ip: ip) }
 }
 

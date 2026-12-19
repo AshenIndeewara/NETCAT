@@ -72,30 +72,42 @@ final class DeviceScanner: ObservableObject {
         }
         network = net
 
-        // Bonjour browsing and the ARP sweep run side by side; whole scan is ~7s.
+        // Bonjour, router DNS, ping and the ARP sweep run side by side; whole scan is ~10s.
+        let hostIPs = net.hosts.map(IPv4.string)
         let resolver = BonjourResolver()
         async let bonjour = resolver.run()
+        async let routerNames = RouterDNS.names(for: hostIPs, gateway: net.gateway)
+        async let pingers = PingSweep.responders(hostIPs)
         await Sweeper.sweep(net)
         try? await Task.sleep(for: .milliseconds(2500)) // let slow (power-saving) devices answer ARP
         let entries = ARP.parse(await Shell.run("/usr/sbin/arp", ["-an"], timeout: 5))
-            .filter { $0.interface == net.interface && net.contains($0.ip) && $0.ip != net.ip }
+            .filter { $0.interface == net.interface && net.contains($0.ip) && $0.ip != net.ip && !MAC.isMasked($0.mac) }
+        let names = await bonjour
+        let router = await routerNames
+        let pinged = await pingers
+
+        let arpMAC = Dictionary(entries.map { ($0.ip, $0.mac) }) { a, _ in a }
+        var ips = Set(arpMAC.keys).union(router.keys).union(pinged).union(names.services.keys.filter(net.contains))
+        if let gw = net.gateway { ips.insert(gw) }
+        ips.remove(net.ip)
 
         let dns = await withTaskGroup(of: (String, String?).self) { group in
-            for e in entries { group.addTask { (e.ip, await ReverseDNS.lookup(e.ip)) } }
-            var out: [String: String] = [:]
+            for ip in ips where router[ip] == nil { group.addTask { (ip, await ReverseDNS.lookup(ip)) } }
+            var out = router
             for await (ip, name) in group { if let name { out[ip] = name } }
             return out
         }
-        let names = await bonjour
 
-        var hits: [ScanHit] = []
-        if let mac = net.mac {
-            hits.append(ScanHit(mac: mac, ip: net.ip, bonjourName: Host.current().localizedName, services: [], isSelf: true, isGateway: false))
+        var hits = [ScanHit(mac: net.mac.flatMap { MAC.isMasked($0) ? nil : $0 } ?? "self", ip: net.ip,
+                            bonjourName: Host.current().localizedName, services: [], isSelf: true, isGateway: false)]
+        for ip in ips {
+            let bonjourName = names.bestName(for: ip)
+            hits.append(ScanHit(mac: DeviceKey.make(mac: arpMAC[ip], name: dns[ip] ?? bonjourName, ip: ip), ip: ip,
+                                bonjourName: bonjourName, dnsName: dns[ip],
+                                services: names.services[ip] ?? [], isSelf: false, isGateway: ip == net.gateway))
         }
-        for e in entries where !hits.contains(where: { $0.mac == e.mac }) {
-            hits.append(ScanHit(mac: e.mac, ip: e.ip, bonjourName: names.bestName(for: e.ip), dnsName: dns[e.ip],
-                                services: names.services[e.ip] ?? [], isSelf: false, isGateway: e.ip == net.gateway))
-        }
+        var seenKeys = Set<String>()
+        hits = hits.filter { seenKeys.insert($0.mac).inserted }
         live = hits
         let fresh = store.apply(hits, now: Date())
         lastScan = Date()
@@ -132,7 +144,7 @@ final class DeviceScanner: ObservableObject {
             if $0.isGateway != $1.isGateway { return $0.isGateway }
             return (IPv4.parse($0.ip) ?? 0) < (IPv4.parse($1.ip) ?? 0)
         }
-        let offline = store.records.filter { !online.contains($0.key) }.sorted { $0.value.lastSeen > $1.value.lastSeen }.map { mac, r in
+        let offline = store.records.filter { !online.contains($0.key) && !MAC.isMasked($0.key) }.sorted { $0.value.lastSeen > $1.value.lastSeen }.map { mac, r in
             LANDevice(mac: mac, ip: r.lastIP ?? "—", name: r.lastKnownName, customName: r.customName, vendor: r.vendor,
                       symbol: r.symbol ?? "questionmark.circle", isOnline: false, isNew: r.isNew && !r.trusted,
                       trusted: r.trusted, firstSeen: r.firstSeen, lastSeen: r.lastSeen)

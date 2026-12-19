@@ -13,9 +13,21 @@ enum MAC {
         return out.joined(separator: ":")
     }
 
+    /// Placeholder macOS reports when it hides the real address from unprivileged apps.
+    static func isMasked(_ mac: String) -> Bool { mac == "02:00:00:00:00:00" }
+
     /// Group bit set: broadcast (ff:..), IPv4 multicast (01:00:5e:..) and IPv6 multicast (33:33:..).
     static func isMulticast(_ mac: String) -> Bool {
         UInt8(mac.prefix(2), radix: 16).map { $0 & 1 == 1 } ?? false
+    }
+}
+
+/// Stable device identity: real MAC when macOS exposes it, else the router/Bonjour name, else the IP.
+enum DeviceKey {
+    static func make(mac: String?, name: String?, ip: String) -> String {
+        if let mac { return mac }
+        if let name = name.nonEmpty { return "name:" + name.lowercased() }
+        return "ip:" + ip
     }
 }
 
@@ -111,9 +123,14 @@ struct NetworkInfo: Equatable {
         return a & m == s.base
     }
 
-    /// Primary interface per the default route. nil when offline or when the interface has no usable IPv4 address.
+    /// Primary LAN interface. When a VPN tunnel owns the default route, falls back to the first
+    /// physical interface with an IPv4 address and its scoped default gateway.
     static func current() async -> NetworkInfo? {
-        let route = RouteInfo.parse(await Shell.run("/sbin/route", ["-n", "get", "default"], timeout: 5))
+        var route = RouteInfo.parse(await Shell.run("/sbin/route", ["-n", "get", "default"], timeout: 5))
+        if !(route.interface?.hasPrefix("en") ?? false), let lan = physicalIPv4Interface() {
+            route = RouteInfo.parse(await Shell.run("/sbin/route", ["-n", "get", "-ifscope", lan, "default"], timeout: 5))
+            if route.interface == nil { route.interface = lan }
+        }
         guard let iface = route.interface else { return nil }
         var info: NetworkInfo?
         var mac: String?
@@ -135,6 +152,20 @@ struct NetworkInfo: Equatable {
         info?.mac = mac
         guard let result = info, !result.hosts.isEmpty else { return nil }
         return result
+    }
+
+    /// First `en*` interface with a non-link-local IPv4 address.
+    static func physicalIPv4Interface() -> String? {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return nil }
+        defer { freeifaddrs(head) }
+        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let name = String(cString: p.pointee.ifa_name)
+            guard name.hasPrefix("en"), let sa = p.pointee.ifa_addr, Int32(sa.pointee.sa_family) == AF_INET,
+                  !ipString(sa).hasPrefix("169.254.") else { continue }
+            return name
+        }
+        return nil
     }
 
     private static func ipString(_ sa: UnsafeMutablePointer<sockaddr>) -> String {
@@ -188,7 +219,69 @@ enum Sweeper {
     }
 }
 
+/// Newer macOS hides the ARP table and MACs from unprivileged apps, so presence comes from these instead.
+enum RouterDNS {
+    /// PTR-sweeps the subnet against the router's DNS, which answers with DHCP lease hostnames. ip → name.
+    static func names(for ips: [String], gateway: String?) async -> [String: String] {
+        guard let gateway, IPv4.parse(gateway) != nil, !ips.isEmpty else { return [:] }
+        let chunks = stride(from: 0, to: ips.count, by: 32).map { Array(ips[$0..<min($0 + 32, ips.count)]) }
+        return await withTaskGroup(of: [String: String].self) { group in
+            for chunk in chunks {
+                group.addTask {
+                    let args = ["+noall", "+answer", "+time=1", "+tries=2", "@\(gateway)"] + chunk.flatMap { ["-x", $0] }
+                    return parseAnswers(await Shell.run("/usr/bin/dig", args, timeout: 90))
+                }
+            }
+            return await group.reduce(into: [:]) { $0.merge($1) { a, _ in a } }
+        }
+    }
+
+    /// `181.8.168.192.in-addr.arpa. 0 IN PTR Pixel-7a.` → ["192.168.8.181": "Pixel-7a"]
+    static func parseAnswers(_ output: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for line in output.split(separator: "\n") {
+            let f = line.split(whereSeparator: \.isWhitespace)
+            guard f.count >= 5, f[3] == "PTR", f[0].hasSuffix(".in-addr.arpa.") else { continue }
+            let octets = f[0].dropLast(".in-addr.arpa.".count).split(separator: ".").reversed().joined(separator: ".")
+            if IPv4.parse(octets) != nil, let name = DeviceNaming.cleanHost(String(f[4])) { out[octets] = name }
+        }
+        return out
+    }
+}
+
+enum PingSweep {
+    /// IPs that answer one ICMP echo. Many phones sleep and ignore pings, so this only adds to other sources.
+    static func responders(_ ips: [String], concurrency: Int = 32) async -> Set<String> {
+        await withTaskGroup(of: String?.self) { group in
+            var found = Set<String>()
+            var pending = ips[...]
+            func next() {
+                guard let ip = pending.popFirst() else { return }
+                group.addTask { await Shell.run("/sbin/ping", ["-c", "1", "-t", "1", "-q", ip], timeout: 3).contains(" 1 packets received") ? ip : nil }
+            }
+            for _ in 0..<concurrency { next() }
+            for await ip in group {
+                if let ip { found.insert(ip) }
+                next()
+            }
+            return found
+        }
+    }
+}
+
 enum ReverseDNS {
+    /// Asks the router's DNS directly: it knows DHCP hostnames ("Pixel-7a"), and a VPN usually sends system DNS elsewhere.
+    static func viaRouter(_ ip: String, gateway: String?) async -> String? {
+        guard let gateway, IPv4.parse(gateway) != nil else { return nil }
+        let out = await Shell.run("/usr/bin/dig", ["+short", "+time=1", "+tries=2", "-x", ip, "@\(gateway)"], timeout: 6)
+        return parseDig(out)
+    }
+
+    static func parseDig(_ output: String) -> String? {
+        DeviceNaming.cleanHost(output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix(";") })
+    }
+
     /// PTR lookup with a hard timeout (getnameinfo cannot be cancelled, so the loser of the race is simply ignored).
     static func lookup(_ ip: String, timeout: TimeInterval = 2) async -> String? {
         await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in

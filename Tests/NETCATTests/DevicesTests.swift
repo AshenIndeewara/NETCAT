@@ -14,6 +14,25 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(OUI.vendor(forMAC: "b8:27:eb:01:02:03"), "Raspberry Pi")
     }
 
+    func testRouterDigParsing() {
+        XCTAssertEqual(ReverseDNS.parseDig("realme-C11-2021.\n"), "realme-C11-2021")
+        XCTAssertNil(ReverseDNS.parseDig(";; connection timed out; no servers could be reached\n"))
+        XCTAssertNil(ReverseDNS.parseDig(""))
+    }
+
+    func testRouterSweepParsingAndKeys() {
+        let out = """
+        181.8.168.192.in-addr.arpa. 0\tIN\tPTR\tPixel-7a.
+        206.8.168.192.in-addr.arpa. 0\tIN\tPTR\trealme-C11-2021.lan.
+        ;; connection timed out; no servers could be reached
+        """
+        XCTAssertEqual(RouterDNS.parseAnswers(out), ["192.168.8.181": "Pixel-7a", "192.168.8.206": "realme-C11-2021"])
+        XCTAssertEqual(DeviceKey.make(mac: "aa:bb:cc:dd:ee:ff", name: "x", ip: "1.2.3.4"), "aa:bb:cc:dd:ee:ff")
+        XCTAssertEqual(DeviceKey.make(mac: nil, name: "Pixel-7a", ip: "1.2.3.4"), "name:pixel-7a")
+        XCTAssertEqual(DeviceKey.make(mac: nil, name: nil, ip: "1.2.3.4"), "ip:1.2.3.4")
+        XCTAssertTrue(MAC.isMasked("02:00:00:00:00:00"))
+    }
+
     func testARPParsingFilters() {
         let out = """
         ? (192.168.8.1) at 94:83:c4:1:2:3 on en0 ifscope [ethernet]
