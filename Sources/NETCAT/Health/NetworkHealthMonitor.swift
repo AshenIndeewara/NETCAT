@@ -17,6 +17,7 @@ final class NetworkHealthMonitor: ObservableObject {
     @Published private(set) var route = HealthRouteInfo()
     @Published private(set) var gatewayHistory: [Double?] = []
     @Published private(set) var internetHistory: [Double?] = []
+    @Published private(set) var latencyTarget = LatencyTarget.current
     @Published private(set) var diagnosis = ConnectionDiagnosis(message: "Checking connection…", severity: .pending)
 
     // MARK: - Public IP & Online State
@@ -227,7 +228,17 @@ final class NetworkHealthMonitor: ObservableObject {
         if isOnline {
             let gatewayIP = newRoute.gateway
             async let gwPing: Double? = gatewayIP != nil ? Self.ping(host: gatewayIP!) : nil
-            async let inetPing: Double? = internetProbe.measure()
+            let target = LatencyTarget.current
+            if target != latencyTarget {
+                latencyTarget = target
+                internetHistory.removeAll()
+            }
+            let probe = internetProbe
+            async let inetPing: Double? = {
+                if let ms = await probe.measure(host: target) { return ms }
+                // Custom hosts may not speak HTTPS; ICMP still works when no VPN drops it.
+                return target == LatencyTarget.default ? nil : await Self.ping(host: target)
+            }()
             let (gwMs, inetMs) = await (gwPing, inetPing)
 
             if gatewayIP != nil {

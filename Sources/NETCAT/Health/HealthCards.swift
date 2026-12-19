@@ -215,7 +215,7 @@ struct HealthCards: View {
                 )
                 Divider().frame(height: 26)
                 pingMetric(
-                    label: "Internet",
+                    label: health.latencyTarget,
                     value: formatMs(health.latestInternetMs, available: health.isOnline),
                     icon: "globe",
                     color: .accentColor
@@ -264,6 +264,8 @@ struct HealthCards: View {
                 Text(label)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
         .accessibilityElement(children: .combine)

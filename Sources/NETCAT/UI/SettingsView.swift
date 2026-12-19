@@ -134,6 +134,7 @@ private struct NetworkSettings: View {
                 Toggle("Hide local and loopback traffic", isOn: $hideLocal)
             }
             DomainNameSettings()
+            LatencyTargetSettings()
             Section("Wi-Fi devices") {
                 Toggle("Scan automatically", isOn: $autoScan)
                 Stepper("Every \(scanMinutes) minutes", value: $scanMinutes, in: 1...120)
@@ -147,6 +148,57 @@ private struct NetworkSettings: View {
                     }
             }
         }
+    }
+}
+
+private struct LatencyTargetSettings: View {
+    @AppStorage(Pref.latencyTarget) private var target = LatencyTarget.default
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        Section {
+            LabeledContent("Ping target") {
+                HStack(spacing: 6) {
+                    TextField("Domain or IP", text: $draft, prompt: Text(LatencyTarget.default))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 170)
+                        .onSubmit(save)
+                        .onChange(of: draft) { invalid = false }
+                        .accessibilityLabel("Ping target, domain or IP address")
+                    Button("Save", action: save)
+                        .disabled(LatencyTarget.normalize(draft) == target)
+                    Button("Reset") {
+                        target = LatencyTarget.default
+                        draft = target
+                    }
+                    .disabled(target == LatencyTarget.default)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("Quick pick:").foregroundStyle(.secondary)
+                ForEach(["1.1.1.1", "8.8.8.8", "google.com", "cloudflare.com"], id: \.self) { host in
+                    Button(host) { draft = host; save() }
+                        .buttonStyle(.link)
+                }
+            }
+            .font(.caption)
+            if invalid {
+                Text("Enter a domain like google.com or an IP like 8.8.8.8.").font(.caption).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Latency check")
+        } footer: {
+            Text("Measured over HTTPS so it works through VPNs. If the target doesn't serve HTTPS, NETCAT falls back to ping, which some VPNs block. Websites add their own response time, so IP targets like 1.1.1.1 read lowest.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { draft = target }
+    }
+
+    private func save() {
+        guard let host = LatencyTarget.normalize(draft) else { invalid = true; return }
+        target = host
+        draft = host
     }
 }
 

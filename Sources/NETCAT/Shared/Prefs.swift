@@ -26,6 +26,7 @@ enum Pref {
     static let lookupOwners = "lookupOwners"                // Bool, true (company names via ASN DNS)
     static let sniffDomains = "sniffDomains"                // Bool, false (website names from TLS SNI, needs helper)
     static let trafficGrouping = "trafficGrouping"          // String TrafficGrouping, "none"
+    static let latencyTarget = "latencyTarget"              // String host, LatencyTarget.default
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -36,6 +37,7 @@ enum Pref {
             dataCapEnabled: false, dataCapGB: 100.0, dataCapResetDay: 1, dataCapWarnPercent: 80.0,
             uploadAlertEnabled: true, uploadAlertMBPerHour: 500.0, pingAlertEnabled: false, pingAlertMs: 150.0,
             retentionDays: 30, lookupOwners: true, sniffDomains: false, trafficGrouping: TrafficGrouping.none.rawValue,
+            latencyTarget: LatencyTarget.default,
         ])
     }
 }
@@ -81,6 +83,36 @@ extension Color {
         guard let c = NSColor(self).usingColorSpace(.sRGB) else { return "#FF2D55" }
         return String(format: "#%02X%02X%02X", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
     }
+}
+
+/// Host used for the internet latency check.
+enum LatencyTarget {
+    static let `default` = "1.1.1.1"
+
+    static var current: String {
+        UserDefaults.standard.string(forKey: Pref.latencyTarget).flatMap(normalize) ?? `default`
+    }
+
+    /// Accepts a hostname, IPv4 or IPv6 address, or a pasted URL ("https://example.com/path" → "example.com").
+    /// Returns nil for anything else. The value reaches ping's argv, so a leading "-" must never pass.
+    static func normalize(_ input: String) -> String? {
+        var s = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let scheme = s.range(of: "://") { s = String(s[scheme.upperBound...]) }
+        if let slash = s.firstIndex(of: "/") { s = String(s[..<slash]) }
+        if s.hasPrefix("["), let close = s.firstIndex(of: "]") { s = String(s[s.index(after: s.startIndex)..<close]) }
+        var v6 = in6_addr(), v4 = in_addr()
+        if inet_pton(AF_INET6, s, &v6) == 1 || inet_pton(AF_INET, s, &v4) == 1 { return s }
+        if let colon = s.lastIndex(of: ":") { s = String(s[..<colon]) } // host:port
+        let labels = s.split(separator: ".", omittingEmptySubsequences: false)
+        guard s.count <= 253, labels.count >= 2, labels.allSatisfy({ label in
+            (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+                && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }) else { return nil }
+        return s
+    }
+
+    /// URL host form: IPv6 literals need brackets.
+    static func urlHost(_ host: String) -> String { host.contains(":") ? "[\(host)]" : host }
 }
 
 /// Shared number formatting. Rates follow the user's bytes/bits setting.

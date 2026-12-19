@@ -42,7 +42,7 @@ Requires macOS 14 (Sonoma) or newer on Apple Silicon.
 **Settings**
 - General: launch at login, refresh rate, units, menu bar style.
 - Appearance: System/Light/Dark, accent colors (including custom), line or bar graphs, compact layout.
-- Network: hide local traffic, company names, real website names (helper), grouping, device scanning and alerts.
+- Network: hide local traffic, company names, real website names (helper), grouping, latency target, device scanning and alerts.
 - Alerts: data cap, large uploads, high ping.
 - Data: history retention, database size, export CSV, clear history.
 
@@ -149,6 +149,7 @@ Measured on an Apple Silicon Mac with the panel closed:
 - Real website names from TLS SNI with an optional, removable helper.
 - Traffic grouping by company or by site.
 - Notification logging, so failed alerts show up in Console.
+- Custom latency target (Settings → Network → Latency check): any domain or IP, default `1.1.1.1`, with quick picks. Measured over HTTPS, falling back to ping when the target doesn't serve HTTPS.
 
 **Changed**
 - Device discovery now uses router DNS names, a ping sweep, ARP and Bonjour together, and uses the Wi-Fi interface when a VPN owns the default route.
