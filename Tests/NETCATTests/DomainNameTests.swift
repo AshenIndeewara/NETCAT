@@ -43,6 +43,12 @@ final class DomainNameTests: XCTestCase {
         XCTAssertNil(b.feed(first))
         XCTAssertEqual(b.feed(second), "www.youtube.com")
 
+        // Wi-Fi/Ethernet capture (no VPN): 14-byte Ethernet header instead of utun's 4-byte family header.
+        let ethernet = [UInt8](repeating: 0xAA, count: 12) + [0x08, 0x00] + Self.ipv4Packet(payload: hello, seq: 1).dropFirst(4)
+        let onWiFi = try XCTUnwrap(ethernet.withUnsafeBytes { TCPPacket.parse($0, linkLen: 14) })
+        var c = ClientHelloAssembler()
+        XCTAssertEqual(c.feed(onWiFi), "www.youtube.com")
+
         // Ordinary application data is ignored.
         let data = try XCTUnwrap(Self.ipv4Packet(payload: [0x17, 0x03, 0x03, 0, 4, 1, 2, 3, 4], seq: 5).withUnsafeBytes { TCPPacket.parse($0, linkLen: 4) })
         XCTAssertNil(b.feed(data))
