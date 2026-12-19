@@ -207,7 +207,8 @@ final class NetworkHealthMonitor: ObservableObject {
         var newRoute = HealthLogic.parseRoute(routeText)
         // A VPN tunnel owns the default route with no IP gateway; the Wi-Fi router is still on the scoped route.
         if newRoute.gateway == nil, newRoute.isVPN, let lan = NetworkInfo.physicalIPv4Interface() {
-            newRoute.gateway = HealthLogic.parseRoute(await Shell.run("/sbin/route", ["-n", "get", "-ifscope", lan, "default"], timeout: 4)).gateway
+            let lanGateway = HealthLogic.parseRoute(await Shell.run("/sbin/route", ["-n", "get", "-ifscope", lan, "default"], timeout: 4)).gateway
+            if IPv4.isPrivate(lanGateway) { newRoute.gateway = lanGateway }
         }
         let routeChanged = newRoute != route
         route = newRoute

@@ -14,6 +14,12 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(OUI.vendor(forMAC: "b8:27:eb:01:02:03"), "Raspberry Pi")
     }
 
+    func testPrivateAddressGuard() {
+        for ip in ["10.0.0.1", "172.16.5.1", "172.31.255.254", "192.168.8.1", "169.254.1.1"] { XCTAssertTrue(IPv4.isPrivate(ip), ip) }
+        for ip in ["1.1.1.1", "172.32.0.1", "192.169.0.1", "8.8.8.8", "nope"] { XCTAssertFalse(IPv4.isPrivate(ip), ip) }
+        XCTAssertFalse(IPv4.isPrivate(nil))
+    }
+
     func testRouterDigParsing() {
         XCTAssertEqual(ReverseDNS.parseDig("realme-C11-2021.\n"), "realme-C11-2021")
         XCTAssertNil(ReverseDNS.parseDig(";; connection timed out; no servers could be reached\n"))

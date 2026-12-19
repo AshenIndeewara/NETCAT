@@ -43,6 +43,12 @@ enum IPv4 {
     }
 
     static func isMulticast(_ v: UInt32) -> Bool { v >> 28 == 0xE }
+
+    /// RFC 1918 + link-local. Anything sent outside the VPN must target one of these, so the real public IP never leaks.
+    static func isPrivate(_ s: String?) -> Bool {
+        guard let s, let v = parse(s) else { return false }
+        return v >> 24 == 10 || v >> 20 == 0xAC1 || v >> 16 == 0xC0A8 || v >> 16 == 0xA9FE
+    }
 }
 
 struct ARPEntry: Equatable {
@@ -150,7 +156,8 @@ struct NetworkInfo: Equatable {
             }
         }
         info?.mac = mac
-        guard let result = info, !result.hosts.isEmpty else { return nil }
+        // Scans bind to the LAN interface (bypassing any VPN), so only ever run them on a private network.
+        guard let result = info, IPv4.isPrivate(result.ip), !result.hosts.isEmpty else { return nil }
         return result
     }
 
@@ -223,7 +230,7 @@ enum Sweeper {
 enum RouterDNS {
     /// PTR-sweeps the subnet against the router's DNS, which answers with DHCP lease hostnames. ip → name.
     static func names(for ips: [String], gateway: String?) async -> [String: String] {
-        guard let gateway, IPv4.parse(gateway) != nil, !ips.isEmpty else { return [:] }
+        guard let gateway, IPv4.isPrivate(gateway), !ips.isEmpty else { return [:] }
         let chunks = stride(from: 0, to: ips.count, by: 32).map { Array(ips[$0..<min($0 + 32, ips.count)]) }
         return await withTaskGroup(of: [String: String].self) { group in
             for chunk in chunks {
@@ -275,7 +282,7 @@ enum PingSweep {
 enum ReverseDNS {
     /// Asks the router's DNS directly: it knows DHCP hostnames ("Pixel-7a"), and a VPN usually sends system DNS elsewhere.
     static func viaRouter(_ ip: String, gateway: String?) async -> String? {
-        guard let gateway, IPv4.parse(gateway) != nil else { return nil }
+        guard let gateway, IPv4.isPrivate(gateway) else { return nil }
         let out = await Shell.run("/usr/bin/dig", ["+short", "+time=1", "+tries=2", "-x", ip, "@\(gateway)"], timeout: 6)
         return parseDig(out)
     }
