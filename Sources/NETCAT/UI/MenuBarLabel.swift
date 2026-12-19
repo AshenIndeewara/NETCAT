@@ -16,7 +16,19 @@ struct MenuBarLabel: View {
         }
     }
 
+    /// Last rendered text label; the rate often reads the same second to second, so skip re-rendering.
+    @MainActor private static var cache: (key: String, image: NSImage)?
+
     @MainActor private func render() -> NSImage {
+        let key = style == MenuBarStyle.graph.rawValue ? nil
+            : "\(style)|\(Self.short(speed.downRate))|\(Self.short(speed.upRate))|\(Fmt.rate(speed.downRate))|\(Fmt.rate(speed.upRate))"
+        if let key, let cache = Self.cache, cache.key == key { return cache.image }
+        let image = draw()
+        if let key { Self.cache = (key, image) }
+        return image
+    }
+
+    @MainActor private func draw() -> NSImage {
         let content: AnyView = switch MenuBarStyle(rawValue: style) {
         case .arrows:
             AnyView(Text("↓\(Self.short(speed.downRate)) ↑\(Self.short(speed.upRate))")

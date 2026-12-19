@@ -23,6 +23,22 @@ struct PanelView: View {
     @Namespace private var tabNS
 
     var body: some View {
+        // MenuBarExtra keeps the closed panel's views alive, so they would keep re-rendering every second.
+        // Build them only while the window is on screen.
+        Group {
+            if model.isPanelVisible { panel } else { Color.clear }
+        }
+        .frame(width: 380, height: 560)
+        .background(.regularMaterial)
+        .background(WindowVisibilityReader { visible in
+            if model.isPanelVisible != visible { model.isPanelVisible = visible }
+        })
+        // Implicit animations on once-a-second values (numericText, rings) cache new glyph bitmaps every frame:
+        // measured ~40 MB/min growth with them, flat without. Explicit withAnimation (tabs, rows) still animates.
+        .transaction { $0.disablesAnimations = true }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             tabBar
             Divider()
@@ -48,10 +64,6 @@ struct PanelView: View {
             Divider()
             footer
         }
-        .frame(width: 380, height: 560)
-        .background(.regularMaterial)
-        .onAppear { model.isPanelVisible = true }
-        .onDisappear { model.isPanelVisible = false }
     }
 
     @ViewBuilder private var content: some View {
@@ -113,6 +125,47 @@ struct PanelView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// Reports whether the hosting window is actually on screen (onAppear/onDisappear don't fire for MenuBarExtra).
+private struct WindowVisibilityReader: NSViewRepresentable {
+    var onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> NSView { Tracker(onChange: onChange) }
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Tracker)?.onChange = onChange }
+
+    final class Tracker: NSView {
+        var onChange: (Bool) -> Void
+        private var observers: [NSObjectProtocol] = []
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return report(false) }
+            let names: [Notification.Name] = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification,
+                                              NSWindow.didResignKeyNotification, NSWindow.willCloseNotification]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
+                    self?.report(note.name != NSWindow.willCloseNotification && window.isVisible && window.occlusionState.contains(.visible))
+                }
+            }
+            report(window.isVisible && window.occlusionState.contains(.visible))
+        }
+
+        private func report(_ visible: Bool) {
+            DispatchQueue.main.async { [onChange] in onChange(visible) }
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 
