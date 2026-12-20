@@ -25,6 +25,7 @@ private enum Thresholds {
     static func cpu(_ f: Double) -> Color { UsageLevel.of(f, warn: 0.7, critical: 0.9).color }
     static func memory(_ f: Double) -> Color { UsageLevel.of(f, warn: 0.8, critical: 0.92).color }
     static func disk(_ f: Double) -> Color { UsageLevel.of(f, warn: 0.85, critical: 0.95).color }
+    static func temp(_ celsius: Double) -> Color { celsius >= 95 ? .red : celsius >= 80 ? .orange : .accentColor }
 }
 
 // MARK: - Overview rings
@@ -43,6 +44,10 @@ struct SystemRings: View {
                          systemImage: "memorychip", color: Thresholds.memory(mem?.usedFraction ?? 0))
                 StatRing(fraction: disk?.usedFraction ?? 0, label: "Disk", value: disk.map { "\(Fmt.bytes($0.available)) free" } ?? "–",
                          systemImage: "internaldrive", color: Thresholds.disk(disk?.usedFraction ?? 0))
+                if let hot = monitor.temps?.cpuHot {
+                    StatRing(fraction: hot / 110, label: "CPU temp", value: Fmt.temp(hot),
+                             systemImage: "thermometer.medium", color: Thresholds.temp(hot))
+                }
             }
             .animation(.smooth, value: monitor.cpu)
             .animation(.smooth, value: monitor.memory)
@@ -58,6 +63,7 @@ struct SystemView: View {
     var body: some View {
         VStack(spacing: 12) {
             CPUCard(monitor: monitor)
+            TemperatureCard(monitor: monitor)
             MemoryCard(monitor: monitor)
             DiskCard(monitor: monitor)
             TopAppsCard(monitor: monitor)
@@ -109,6 +115,76 @@ private struct CPUCard: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityLabel("\(label) \(Fmt.percent(value))")
+    }
+}
+
+private struct TemperatureCard: View {
+    @ObservedObject var monitor: SystemMonitor
+    @AppStorage(Pref.fahrenheit) private var fahrenheit = false // re-render on unit change
+    @State private var showAll = false
+
+    var body: some View {
+        if let reading = monitor.temps, let hot = reading.cpuHot {
+            Card(title: "Temperatures", systemImage: "thermometer.medium") {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(Fmt.temp(hot))
+                            .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(Thresholds.temp(hot))
+                        Text("Hottest CPU core").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    thermalState
+                }
+                if monitor.tempHistory.count > 1 {
+                    Sparkline(values: monitor.tempHistory, color: Thresholds.temp(hot))
+                        .frame(height: 36)
+                        .accessibilityHidden(true)
+                }
+                VStack(spacing: 6) {
+                    ForEach(reading.groups, id: \.group) { row in
+                        HStack(spacing: 8) {
+                            Image(systemName: row.group.icon).foregroundStyle(.secondary).frame(width: 18)
+                            Text(row.group.label).foregroundStyle(.secondary)
+                            Spacer()
+                            Text("avg \(Fmt.temp(row.stat.average, unit: false))").foregroundStyle(.secondary).monospacedDigit()
+                            Text(Fmt.temp(row.stat.max)).monospacedDigit().foregroundStyle(Thresholds.temp(row.stat.max))
+                                .frame(minWidth: 46, alignment: .trailing)
+                        }
+                        .font(.callout)
+                        .accessibilityElement(children: .combine)
+                    }
+                    ForEach(reading.fans) { fan in
+                        StatRow(label: reading.fans.count > 1 ? "Fan \(fan.id + 1)" : "Fan",
+                                value: String(format: "%.0f rpm", fan.rpm) + (fan.maxRPM.map { String(format: " / %.0f", $0) } ?? ""),
+                                systemImage: "fan")
+                    }
+                }
+                DisclosureGroup("All sensors (\(reading.sensors.count))", isExpanded: $showAll) {
+                    VStack(spacing: 3) {
+                        ForEach(reading.sensors) { s in
+                            HStack {
+                                Text(s.name).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Text(Fmt.temp(s.celsius)).monospacedDigit()
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    @ViewBuilder private var thermalState: some View {
+        if monitor.thermal == .nominal {
+            Chip(text: "Thermal: Normal", systemImage: "checkmark.circle.fill", color: .green)
+        } else {
+            ThermalChip(state: monitor.thermal)
+        }
     }
 }
 

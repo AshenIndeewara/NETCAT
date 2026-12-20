@@ -10,13 +10,13 @@ Requires macOS 14 (Sonoma) or newer on Apple Silicon.
 
 **Menu bar**
 - Live ↓/↑ speed, updated every second. Styles: speed text, compact, mini graph, or icon only.
-- MB/s or Mbps.
+- MB/s or Mbps, plus an optional CPU temperature (°C or °F).
 
 **Overview tab**
 - Live speed graph and session totals.
 - Wi-Fi card: network name, signal strength, channel/band, link rate, nearby networks and channel advice.
 - Connection card: router and internet latency, loss, diagnosis ("Your Wi-Fi is the bottleneck" / "Your ISP or VPN is slow"), public IP, ISP, location and a VPN badge.
-- CPU, memory and disk rings.
+- CPU, memory, disk and CPU temperature rings.
 
 **Traffic tab**
 - Every site and app your Mac talks to, with bytes in/out and live rates, since launch.
@@ -30,6 +30,7 @@ Requires macOS 14 (Sonoma) or newer on Apple Silicon.
 
 **System tab**
 - CPU history, memory breakdown, swap and pressure, disk usage, top apps by CPU and memory.
+- Temperatures: hottest CPU core with a 1-minute graph, macOS thermal state, average/max per group (CPU performance and efficiency cores, chip, GPU, Neural Engine, SSD, battery, board), fan speeds on Macs with fans, and an "All sensors" list. Read from the Apple Silicon sensors without admin rights.
 - On-demand folder size scan of your home folder.
 
 **History tab**
@@ -40,10 +41,10 @@ Requires macOS 14 (Sonoma) or newer on Apple Silicon.
 - Latency, download and upload against Cloudflare.
 
 **Settings**
-- General: launch at login, refresh rate, units, menu bar style.
+- General: launch at login, refresh rate, units, menu bar style, menu bar temperature, °C/°F.
 - Appearance: System/Light/Dark, accent colors (including custom), line or bar graphs, compact layout.
 - Network: hide local traffic, company names, real website names (helper), grouping, latency target, device scanning and alerts.
-- Alerts: data cap, large uploads, high ping.
+- Alerts: data cap, large uploads, high ping, CPU temperature.
 - Data: history retention, database size, export CSV, clear history.
 
 ## Build and run
@@ -133,6 +134,17 @@ Measured on an Apple Silicon Mac with the panel closed:
 - Real website names only cover connections that start after the helper is running.
 
 ## Changelog
+
+### 0.2.0 — 2026-12-20
+
+**Added**
+- Temperatures card on the System tab: hottest CPU core with history, thermal state, per-group average/max, fan RPM (Macs with fans), and all raw sensors.
+- CPU temperature ring on the Overview tab.
+- Optional CPU temperature in the menu bar (Settings → General).
+- °C / °F setting.
+- Alert when the CPU stays above a chosen temperature for a minute (Settings → Alerts, default 95 °C, off by default).
+
+Sensors come from an undocumented Apple Silicon interface; unused channels (negative values, the 30 °C idle placeholder) are filtered out. A future macOS update could rename or hide them.
 
 ### 0.1.0 — 2026-12-20
 

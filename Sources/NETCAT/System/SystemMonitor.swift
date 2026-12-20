@@ -92,6 +92,10 @@ final class SystemMonitor: ObservableObject {
     @Published private(set) var topCPU: [TopApp] = []
     @Published private(set) var topMemory: [TopApp] = []
     @Published private(set) var scan = FolderScanState()
+    @Published private(set) var temps: TempReading?
+    @Published private(set) var tempHistory: [Double] = []
+    private var hotSince: Date?
+    private var lastTempAlert = Date.distantPast
 
     private var loop: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
@@ -147,7 +151,32 @@ final class SystemMonitor: ObservableObject {
         let state = ProcessInfo.processInfo.thermalState
         if state != thermal { thermal = state }
 
+        // A full sensor sweep costs ~45 ms; skip it while nothing shows or watches temperatures.
+        let d = UserDefaults.standard
+        if AppModel.shared.isPanelVisible || d.bool(forKey: Pref.menuBarTemp) || d.bool(forKey: Pref.tempAlertEnabled) {
+            let reading = await Task.detached(priority: .utility) { TemperatureReader.shared.read() }.value
+            if reading != temps { temps = reading }
+            if let hot = reading.cpuHot {
+                tempHistory.append(hot)
+                if tempHistory.count > Self.historyLength { tempHistory.removeFirst(tempHistory.count - Self.historyLength) }
+                checkTempAlert(hot)
+            }
+        }
+
         if AppModel.shared.isPanelVisible { await refreshTopApps() }
+    }
+
+    /// Alerts once the CPU has stayed above the threshold for a minute; at most every 10 minutes.
+    private func checkTempAlert(_ celsius: Double) {
+        let d = UserDefaults.standard
+        guard d.bool(forKey: Pref.tempAlertEnabled), celsius >= d.double(forKey: Pref.tempAlertC) else { hotSince = nil; return }
+        let now = Date()
+        let since = hotSince ?? now
+        hotSince = since
+        guard now.timeIntervalSince(since) >= 60, now.timeIntervalSince(lastTempAlert) >= 600 else { return }
+        lastTempAlert = now
+        Notifier.send(id: "netcat.temp", title: "Your Mac is running hot",
+                      body: "CPU has been at \(Fmt.temp(celsius)) for over a minute. Check System for apps using a lot of CPU.")
     }
 
     private func refreshTopApps() async {

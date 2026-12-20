@@ -2,17 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key><string>NETCAT</string>
-	<key>CFBundleIdentifier</key><string>com.ashen.netcat</string>
-	<key>CFBundleName</key><string>NETCAT</string>
-	<key>CFBundleDisplayName</key><string>NETCAT</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
-	<key>LSMinimumSystemVersion</key><string>14.0</string>
-	<key>LSUIElement</key><true/>
-	<key>NSHighResolutionCapable</key><true/>
-	<key>NSLocalNetworkUsageDescription</key><string>NETCAT scans your local network to show which devices are connected to your Wi-Fi.</string>
+	<key>CFBundleDisplayName</key>
+	<string>NETCAT</string>
+	<key>CFBundleExecutable</key>
+	<string>NETCAT</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.ashen.netcat</string>
+	<key>CFBundleName</key>
+	<string>NETCAT</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
@@ -29,7 +36,13 @@
 		<string>_spotify-connect._tcp</string>
 		<string>_sleep-proxy._udp</string>
 	</array>
-	<key>NSLocationUsageDescription</key><string>macOS requires Location access to read Wi-Fi network names and nearby networks.</string>
-	<key>NSLocationWhenInUseUsageDescription</key><string>macOS requires Location access to read Wi-Fi network names and nearby networks.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>NETCAT scans your local network to show which devices are connected to your Wi-Fi.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS requires Location access to read Wi-Fi network names and nearby networks.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS requires Location access to read Wi-Fi network names and nearby networks.</string>
 </dict>
 </plist>

@@ -19,6 +19,8 @@ private struct GeneralSettings: View {
     @AppStorage(Pref.refreshInterval) private var refresh = 2.0
     @AppStorage(Pref.units) private var units = Units.bytes.rawValue
     @AppStorage(Pref.menuBarStyle) private var menuBarStyle = MenuBarStyle.full.rawValue
+    @AppStorage(Pref.menuBarTemp) private var menuBarTemp = false
+    @AppStorage(Pref.fahrenheit) private var fahrenheit = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -52,6 +54,12 @@ private struct GeneralSettings: View {
                 }
                 Picker("Menu bar shows", selection: $menuBarStyle) {
                     ForEach(MenuBarStyle.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Toggle("Show CPU temperature in the menu bar", isOn: $menuBarTemp)
+                    .disabled(menuBarStyle == MenuBarStyle.icon.rawValue)
+                Picker("Temperature unit", selection: $fahrenheit) {
+                    Text("Celsius (°C)").tag(false)
+                    Text("Fahrenheit (°F)").tag(true)
                 }
             }
         }
@@ -313,6 +321,9 @@ private struct AlertSettings: View {
     @AppStorage(Pref.uploadAlertMBPerHour) private var uploadMB = 500.0
     @AppStorage(Pref.pingAlertEnabled) private var pingOn = false
     @AppStorage(Pref.pingAlertMs) private var pingMs = 150.0
+    @AppStorage(Pref.tempAlertEnabled) private var tempOn = false
+    @AppStorage(Pref.tempAlertC) private var tempC = 95.0
+    @AppStorage(Pref.fahrenheit) private var fahrenheit = false
 
     var body: some View {
         Form {
@@ -347,6 +358,14 @@ private struct AlertSettings: View {
                     Text("ms")
                 }
                 .disabled(!pingOn)
+            }
+            Section("Temperature") {
+                Toggle("Alert when the CPU runs hot", isOn: $tempOn)
+                LabeledContent("Above \(Fmt.temp(tempC)) for a minute") {
+                    Slider(value: $tempC, in: 70...105, step: 5).frame(width: 180)
+                }
+                .disabled(!tempOn)
+                .id(fahrenheit) // relabel when the unit changes
             }
         }
     }

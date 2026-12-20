@@ -27,6 +27,10 @@ enum Pref {
     static let sniffDomains = "sniffDomains"                // Bool, false (website names from TLS SNI, needs helper)
     static let trafficGrouping = "trafficGrouping"          // String TrafficGrouping, "none"
     static let latencyTarget = "latencyTarget"              // String host, LatencyTarget.default
+    static let fahrenheit = "fahrenheit"                    // Bool, false
+    static let menuBarTemp = "menuBarTemp"                  // Bool, false
+    static let tempAlertEnabled = "tempAlertEnabled"        // Bool, false
+    static let tempAlertC = "tempAlertC"                    // Double, 95 (°C)
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -38,6 +42,7 @@ enum Pref {
             uploadAlertEnabled: true, uploadAlertMBPerHour: 500.0, pingAlertEnabled: false, pingAlertMs: 150.0,
             retentionDays: 30, lookupOwners: true, sniffDomains: false, trafficGrouping: TrafficGrouping.none.rawValue,
             latencyTarget: LatencyTarget.default,
+            fahrenheit: false, menuBarTemp: false, tempAlertEnabled: false, tempAlertC: 95.0,
         ])
     }
 }
@@ -132,4 +137,10 @@ enum Fmt {
     }
 
     static func percent(_ fraction: Double) -> String { String(format: "%.0f%%", fraction * 100) }
+
+    /// "58°C" / "136°F", following the user's unit setting.
+    static func temp(_ celsius: Double, unit: Bool = true) -> String {
+        let f = UserDefaults.standard.bool(forKey: Pref.fahrenheit)
+        return String(format: "%.0f°", f ? celsius * 9 / 5 + 32 : celsius) + (unit ? (f ? "F" : "C") : "")
+    }
 }

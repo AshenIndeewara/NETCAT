@@ -19,7 +19,7 @@ struct NetcatApp: App {
                 .environmentObject(model.system)
                 .netcatTheme()
         } label: {
-            MenuBarLabel(speed: model.speed)
+            MenuBarLabel(speed: model.speed, system: model.system)
         }
         .menuBarExtraStyle(.window)
 
